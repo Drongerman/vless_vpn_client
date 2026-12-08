@@ -1,0 +1,153 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using Newtonsoft.Json.Linq;
+using VlessVPN.Models;
+using VlessVPN.Services;
+
+static void Check(bool condition, string message)
+{
+    if (!condition) throw new Exception(message);
+    Console.WriteLine("PASS " + message);
+}
+static int FreePort()
+{
+    var l = new TcpListener(IPAddress.Loopback, 0); l.Start();
+    var port = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return port;
+}
+var pl = BrowserLanguageProfile.ForCountry("PL", "test");
+var kz = BrowserLanguageProfile.ForCountry("KZ", "test");
+var originalCulture = System.Globalization.CultureInfo.CurrentUICulture;
+try
+{
+    System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("ru-RU");
+    Check(BrowserLanguageProfile.ForSystemLanguage().Languages == "ru-RU,ru,en-US,en",
+        "direct mode keeps Windows language instead of VPN country");
+}
+finally { System.Globalization.CultureInfo.CurrentUICulture = originalCulture; }
+Check(pl.Languages == "pl-PL,pl,en-US,en" && kz.Languages == "kk-KZ,kk,en-US,en", "Poland and Kazakhstan have native priority with English fallback");
+Check(BrowserLanguageProfile.CountryFromTrace("ip=45.144.48.43\nloc=PL\n") == "PL"
+    && BrowserLanguageProfile.CountryFromTrace("<html>loc=PL</html>") == null
+    && BrowserLanguageProfile.CountryFromTrace("ip=bad\nloc=PL") == null, "country lookup rejects malformed responses");
+Check(BrowserLanguageProfile.CountryFromName("Poland - XHTTP") == "PL"
+    && BrowserLanguageProfile.CountryFromName("Kazakhstan") == "KZ"
+    && BrowserLanguageProfile.CountryFromName("🇩🇪 Node 1") == "DE"
+    && BrowserLanguageProfile.CountryFromName("apple node") == null, "name fallback recognizes countries without substring guesses");
+Check(BrowserLanguageProfile.ForCountry("XX", "test").Locale == "en-US", "unknown country uses English rather than system locale");
+if (args.Length > 1)
+{
+    foreach (var language in new[] { pl, kz })
+    {
+        var directory = Path.Combine(args[1], language.CountryCode);
+        language.PrepareNewProfile(directory);
+        var preferences = JObject.Parse(File.ReadAllText(Path.Combine(directory, "Default", "Preferences")));
+        Check((string?)preferences["intl"]!["selected_languages"] == language.Languages, "profile language preferences: " + language.CountryCode);
+        var refused = false;
+        try { language.PrepareNewProfile(directory); } catch (InvalidOperationException) { refused = true; }
+        Check(refused, "existing browser profile is never overwritten: " + language.CountryCode);
+    }
+}
+var server = new VlessConfig { Address = "127.0.0.1", Port = FreePort(),
+    UserId = "a51b7fa1-6c44-4991-a6cc-17cf02d02608", Network = "tcp", Security = "none", Flow = "" };
+var port = FreePort();
+var config = BrowserVpnService.CreateConfiguration(server, port);
+Check(config["outbounds"]!.Count() == 1 && (string?)config["outbounds"]![0]!["protocol"] == "vless", "only selected VPN outbound");
+Check(config["routing"] == null && config["dns"] == null, "no bypass routing or direct DNS outbound");
+Check((string?)config["inbounds"]![0]!["listen"] == "127.0.0.1", "proxy binds loopback only");
+server.Network = "xhttp"; server.XhttpPath = "/isolated-test"; server.XhttpExtra = "{\"xmux\":{\"maxConnections\":1}}";
+var xhttp = BrowserVpnService.CreateConfiguration(server, port);
+Check((int?)xhttp["outbounds"]![0]!["streamSettings"]!["xhttpSettings"]!["extra"]!["xmux"]!["maxConnections"] == 1, "XHTTP subscription parameters preserved");
+var rotation = xhttp["outbounds"]![0]!["streamSettings"]!["xhttpSettings"]!["extra"]!["xmux"]!;
+Check((string?)rotation["hMaxReusableSecs"] == "1800-3000"
+    && (string?)rotation["hMaxRequestTimes"] == "600-900",
+    "partial XMUX configuration receives Xray rotation defaults");
+Check(server.XhttpExtra == "{\"xmux\":{\"maxConnections\":1}}", "rotation defaults do not mutate stored subscription");
+server.XhttpExtra = "{\"xmux\":{\"maxConnections\":1,\"hMaxReusableSecs\":0,\"hMaxRequestTimes\":42},\"noGRPCHeader\":true}";
+var explicitExtra = BrowserVpnService.CreateConfiguration(server, port)["outbounds"]![0]!["streamSettings"]!["xhttpSettings"]!["extra"]!;
+Check((int?)explicitExtra["xmux"]!["hMaxReusableSecs"] == 0
+    && (int?)explicitExtra["xmux"]!["hMaxRequestTimes"] == 42 && (bool?)explicitExtra["noGRPCHeader"] == true,
+    "explicit rotation values, zero and other subscription parameters preserved");
+if (args.Length > 1) await File.WriteAllTextAsync(Path.Combine(args[1], "xhttp-rotation.json"), xhttp.ToString());
+var flags = BrowserVpnService.BrowserArguments("test profile", port);
+Check(flags.Contains($"--proxy-server=http://127.0.0.1:{port}") && !flags.Any(a => a.Contains("direct://")), "browser has explicit proxy without direct fallback");
+Check(flags.Contains("--disable-quic") && flags.Contains("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+    && flags.Contains("--proxy-bypass-list=<-loopback>"), "UDP and implicit loopback bypass disabled");
+
+// A reachable local origin proves that a failed proxy never silently tries direct.
+var origin = new TcpListener(IPAddress.Loopback, 0); origin.Start();
+var originPort = ((IPEndPoint)origin.LocalEndpoint).Port;
+var hits = 0;
+using var cts = new CancellationTokenSource();
+var serve = Task.Run(async () =>
+{
+    try { while (!cts.IsCancellationRequested) {
+        using var socket = await origin.AcceptTcpClientAsync(cts.Token);
+        var stream = socket.GetStream();
+        await stream.ReadAsync(new byte[4096], cts.Token);
+        Interlocked.Increment(ref hits);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"), cts.Token);
+    }} catch (OperationCanceledException) { }
+});
+using var direct = new HttpClient(new HttpClientHandler { UseProxy = false });
+var url = $"http://127.0.0.1:{originPort}/";
+Check(await direct.GetStringAsync(url) == "OK", "control origin is reachable directly");
+var path = Path.Combine(AppContext.BaseDirectory, "test-config.json");
+await File.WriteAllTextAsync(path, config.ToString());
+var info = new ProcessStartInfo(args[0]) { UseShellExecute = false, CreateNoWindow = true,
+    RedirectStandardOutput = true, RedirectStandardError = true };
+info.ArgumentList.Add("-config"); info.ArgumentList.Add(path);
+using var core = Process.Start(info)!;
+core.BeginOutputReadLine(); core.BeginErrorReadLine();
+try
+{
+    await Task.Delay(700);
+    Check(!core.HasExited, "generated configuration accepted by real Xray");
+    using var proxy = new HttpClient(new HttpClientHandler { UseProxy = true,
+        Proxy = new WebProxy($"http://127.0.0.1:{port}") }) { Timeout = TimeSpan.FromSeconds(2) };
+    async Task MustFail(string label)
+    {
+        var failed = false;
+        try { using var r = await proxy.GetAsync(url); failed = !r.IsSuccessStatusCode; }
+        catch (HttpRequestException) { failed = true; }
+        catch (TaskCanceledException) { failed = true; }
+        Check(failed && hits == 1, label);
+    }
+    await MustFail("unreachable VPN does not connect directly");
+    core.Kill(); await core.WaitForExitAsync();
+    await MustFail("stopped core does not connect directly");
+
+    // The explicit direct mode reaches the origin through its own isolated proxy.
+    // A deliberately broken environment proxy must not reroute that connection.
+    var directConfig = BrowserVpnService.CreateConfiguration(null, port);
+    Check(directConfig["outbounds"]!.Count() == 1
+        && (string?)directConfig["outbounds"]![0]!["protocol"] == "freedom",
+        "direct mode contains only a direct outbound");
+    await File.WriteAllTextAsync(path, directConfig.ToString());
+    info.Environment["HTTP_PROXY"] = "http://127.0.0.1:1";
+    info.Environment["HTTPS_PROXY"] = "http://127.0.0.1:1";
+    using var directCore = Process.Start(info)!;
+    directCore.BeginOutputReadLine(); directCore.BeginErrorReadLine();
+    try
+    {
+        await Task.Delay(700);
+        Check(!directCore.HasExited, "direct configuration accepted by real Xray");
+        Check(await proxy.GetStringAsync(url) == "OK" && hits == 2,
+            "direct session reaches origin without another VPN or environment proxy");
+        directCore.Kill(); await directCore.WaitForExitAsync();
+        var stopped = false;
+        try { using var response = await proxy.GetAsync(url); stopped = !response.IsSuccessStatusCode; }
+        catch (HttpRequestException) { stopped = true; }
+        catch (TaskCanceledException) { stopped = true; }
+        Check(stopped && hits == 2, "stopping direct session prevents browser proxy traffic too");
+    }
+    finally { if (!directCore.HasExited) { directCore.Kill(); await directCore.WaitForExitAsync(); } }
+}
+finally
+{
+    if (!core.HasExited) { core.Kill(); await core.WaitForExitAsync(); }
+    cts.Cancel(); origin.Stop(); await serve;
+    File.Delete(path);
+}

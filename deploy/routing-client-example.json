@@ -1,0 +1,25 @@
+{
+  "Name": "RU Direct",
+  "GlobalProxy": "true",
+  "RemoteDNSType": "DoH",
+  "RemoteDNSDomain": "https://remote-dns.example/dns-query",
+  "RemoteDNSIP": "192.0.2.53",
+  "DomesticDNSType": "DoH",
+  "DomesticDNSDomain": "https://domestic-dns.example/dns-query",
+  "DomesticDNSIP": "198.51.100.53",
+  "Geoipurl": "https://subscription.example/routing/geoip.dat",
+  "Geositeurl": "https://subscription.example/routing/geosite.dat",
+  "DnsHosts": {
+    "remote-dns.example": "192.0.2.53",
+    "domestic-dns.example": "198.51.100.53"
+  },
+  "DirectSites": ["geosite:category-ru", "domain:ru-cdn.example"],
+  "DirectIp": ["geoip:ru", "geoip:private"],
+  "ProxySites": ["geosite:telegram", "geosite:youtube", "geosite:github"],
+  "ProxyIp": ["geoip:telegram"],
+  "BlockSites": [],
+  "BlockIp": [],
+  "DomainStrategy": "IPIfNonMatch",
+  "FakeDNS": "false",
+  "LastUpdated": "1793724495"
+}

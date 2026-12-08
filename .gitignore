@@ -8,10 +8,18 @@
 *.user
 *.userosscache
 *.suo
+.claude/
+__pycache__/
+*.py[cod]
+
+# Local copy of xray-core/geoip.dat; runtime data already lives in xray-core/.
+/geoip.dat
 
 # Publish в корень проекта (Win64-SingleFile → out/dist и т.п.)
 out/
-publish-out-test/
+publish/
+publish_*/
+publish-*/
 
 # Visual Studio
 .vs/

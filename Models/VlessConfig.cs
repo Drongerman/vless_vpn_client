@@ -60,6 +60,12 @@ public class VlessConfig
     
     /// <summary>Заголовок Host для WebSocket</summary>
     public string WsHost { get; set; } = string.Empty;
+
+    /// <summary>Параметры транспорта XHTTP из ссылки подписки.</summary>
+    public string XhttpPath { get; set; } = "/";
+    public string XhttpHost { get; set; } = string.Empty;
+    public string XhttpMode { get; set; } = "auto";
+    public string XhttpExtra { get; set; } = string.Empty;
     
     // ===== Настройки gRPC =====
     
@@ -99,6 +105,9 @@ public class VlessConfig
 /// </summary>
 public class AppSettings
 {
+    public string BrowserName { get; set; } = "Google Chrome";
+    public string? BrowserServerId { get; set; }
+    public bool BrowserDirect { get; set; }
     /// <summary>Порт локального SOCKS5 прокси (127.0.0.1:LocalPort)</summary>
     public int LocalPort { get; set; } = 10808;
     
@@ -119,6 +128,10 @@ public class AppSettings
     
     /// <summary>Последний URL подписки (импорт/обновление списка серверов)</summary>
     public string? LastSubscriptionUrl { get; set; }
+
+    /// <summary>Правила подписок хранятся отдельно от локальных списков.</summary>
+    public bool UseSubscriptionRouting { get; set; }
+    public Dictionary<string, ManagedRoutingProfile> SubscriptionRoutingProfiles { get; set; } = new();
     
     /// <summary>Сворачивать в трей при закрытии</summary>
     public bool MinimizeToTray { get; set; } = true;
@@ -236,6 +249,16 @@ public class AppSettings
         "domain:redd.it",
         "domain:redditstatic.com",
         "domain:redditmedia.com",
+
+        // ===== Telegram (через VPN, иначе блокируется провайдером) =====
+        "geosite:telegram",
+        "domain:telegram.org",
+        "domain:t.me",
+        "domain:telegram.me",
+        "domain:telegra.ph",
+        "domain:tdesktop.com",
+        "domain:telesco.pe",
+        "domain:cdn-telegram.org",
     };
 
     /// <summary>Включить принудительный VPN для указанных доменов</summary>
@@ -293,13 +316,7 @@ public class AppSettings
         "domain:mycdn.me",
         "domain:dzen.ru",
 
-        // ===== Telegram =====
-        "domain:telegram.org",
-        "domain:t.me",
-        "domain:telegram.me",
-        "domain:telegra.ph",
-        "domain:tdesktop.com",
-        "domain:telesco.pe",
+        // Telegram вынесен в ForceProxyDomains — должен идти через VPN, не через bypass.
 
         // ===== Госсервисы =====
         "domain:gosuslugi.ru",

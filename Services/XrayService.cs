@@ -36,25 +36,56 @@ public class XrayService
     
     // Сервис настроек для получения портов и опций
     private readonly ConfigurationService _configService;
+    public ConfigurationService Configuration => _configService;
 
     /// <summary>Сериализация Start/Stop — иначе два параллельных Connect дают два xray на одном порту.</summary>
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     // События для уведомления UI о статусе
-    public event EventHandler<string>? OutputReceived;      // Логи от xray
+    public event EventHandler<string>? OutputReceived;      // Логи от xray (без access-строк)
     public event EventHandler<ConnectionState>? StateChanged; // Изменение состояния
 
     public ConnectionState CurrentState { get; private set; } = ConnectionState.Disconnected;
 
+    /// <summary>Сервис отслеживания доменов (парсит access-строки stdout).</summary>
+    public DomainTrackerService DomainTracker { get; }
+
+    /// <summary>Сервис мониторинга трафика (опрашивает xray api statsquery).</summary>
+    public NetworkMonitorService? NetworkMonitor { get; private set; }
+
     public XrayService()
     {
         _configService = new ConfigurationService();
-        
+
         // Конфигурация сохраняется в AppData (не требует прав администратора)
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         var configDir = Path.Combine(appData, "VlessVPN");
         Directory.CreateDirectory(configDir);
         _configPath = Path.Combine(configDir, "xray-config.json");
+
+        DomainTracker = new DomainTrackerService();
+    }
+
+    /// <summary>
+    /// Путь к каталогу xray-core (содержит xray.exe + geosite.dat + geoip.dat) либо null.
+    /// Используется сервисами-читателями geosite.dat без доступа к внутренним методам.
+    /// </summary>
+    public static string? ResolveXrayCoreDirectory()
+    {
+        // Повторяем логику EnumerateXrayCandidatePaths, но возвращаем директорию,
+        // где лежит xray.exe (rawly: Path.GetDirectoryName кандидата).
+        var appDir = GetAppContentDirectory();
+        var baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var appDataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "VlessVPN", "xray-core");
+
+        foreach (var dir in new[] { Path.Combine(appDir, "xray-core"), Path.Combine(baseDir, "xray-core"), appDataDir })
+        {
+            if (Directory.Exists(dir) && File.Exists(Path.Combine(dir, "xray.exe")))
+                return dir;
+        }
+        return null;
     }
 
     /// <summary>
@@ -125,6 +156,9 @@ public class XrayService
             SetState(ConnectionState.Connecting);
 
             // ШАГ 1: Генерируем JSON конфигурацию для Xray
+            var managedProfile = SubscriptionRoutingService.GetProfile(_configService.Settings, config);
+            if (_configService.Settings.UseSubscriptionRouting && managedProfile == null)
+                throw new InvalidOperationException("Для выбранного сервера нет проверенных правил подписки. Обновите подписку или выберите локальные правила.");
             var xrayConfig = GenerateXrayConfig(config, _configService.Settings);
             await File.WriteAllTextAsync(_configPath, xrayConfig).ConfigureAwait(false);
 
@@ -158,15 +192,21 @@ public class XrayService
                 },
                 EnableRaisingEvents = true
             };
+            if (managedProfile != null)
+                _xrayProcess.StartInfo.Environment["XRAY_LOCATION_ASSET"] = managedProfile.AssetDirectory;
 
             _xrayProcess.OutputDataReceived += (s, e) =>
             {
-                if (!string.IsNullOrEmpty(e.Data))
-                {
-                    OutputReceived?.Invoke(this, e.Data);
-                    if (e.Data.Contains("started") || e.Data.Contains("listening"))
-                        SetState(ConnectionState.Connected);
-                }
+                if (string.IsNullOrEmpty(e.Data)) return;
+
+                // Access-строки ("accepted tcp:host:port ...") идут в DomainTracker
+                // и НЕ попадают в UI-лог (иначе он зафлудится при включённом info-loglevel).
+                if (DomainTracker.TryProcessLogLine(e.Data))
+                    return;
+
+                OutputReceived?.Invoke(this, e.Data);
+                if (e.Data.Contains("started") || e.Data.Contains("listening"))
+                    SetState(ConnectionState.Connected);
             };
 
             _xrayProcess.ErrorDataReceived += (s, e) =>
@@ -220,6 +260,13 @@ public class XrayService
 
             if (_configService.Settings.EnableSystemProxy)
                 SetSystemProxy(_configService.Settings.HttpPort);
+
+            // Старт мониторинга скорости — через xray api statsquery раз в секунду.
+            if (_lastResolvedXrayPath != null)
+            {
+                NetworkMonitor = new NetworkMonitorService(_lastResolvedXrayPath, ApiPort);
+                NetworkMonitor.Start();
+            }
 
             SetState(ConnectionState.Connected);
             OutputReceived?.Invoke(this, $"Connected to {config.Name} ({config.Address}:{config.Port})");
@@ -277,6 +324,9 @@ public class XrayService
     {
         if (notifyDisconnect)
             SetState(ConnectionState.Disconnecting);
+
+        NetworkMonitor?.Stop();
+        NetworkMonitor = null;
 
         ClearSystemProxy();
         await DisposeXrayProcessAsync().ConfigureAwait(false);
@@ -465,16 +515,41 @@ public class XrayService
     /// Генерирует JSON конфигурацию для Xray-core
     /// Формат: https://xtls.github.io/en/config/
     /// </summary>
+    /// <summary>Порт Xray gRPC API (stats). Локальный loopback, не торчит наружу.</summary>
+    public const int ApiPort = 10085;
+
     private string GenerateXrayConfig(VlessConfig config, AppSettings settings)
     {
+        var managed = SubscriptionRoutingService.GetProfile(settings, config);
         var xrayConfig = new JObject
         {
-            // Настройки логирования
+            // Логирование: access — на stdout (отдельная категория от loglevel),
+            // loglevel — warning (без info-флуда). В stdout попадают ТОЛЬКО access-строки
+            // вида "accepted tcp:host:port [in -> out]" — их ловит DomainTracker.
             ["log"] = new JObject
             {
-                ["loglevel"] = "warning"  // Уровень: debug, info, warning, error, none
+                ["loglevel"] = "warning",
+                ["access"] = ""           // пустая строка = stdout
             },
-            
+
+            // API для сбора статистики трафика (uplink/downlink по outbound).
+            ["api"] = new JObject
+            {
+                ["tag"] = "api",
+                ["services"] = new JArray { "StatsService" }
+            },
+            ["stats"] = new JObject(),
+            ["policy"] = new JObject
+            {
+                ["system"] = new JObject
+                {
+                    ["statsInboundUplink"] = true,
+                    ["statsInboundDownlink"] = true,
+                    ["statsOutboundUplink"] = true,
+                    ["statsOutboundDownlink"] = true
+                }
+            },
+
             // INBOUNDS - локальные точки входа (куда подключаются программы на вашем ПК)
             ["inbounds"] = new JArray
             {
@@ -507,9 +582,21 @@ public class XrayService
                     {
                         ["allowTransparent"] = false
                     }
+                },
+                // API-inbound — gRPC-endpoint для xray api statsquery. НЕ слушает извне.
+                new JObject
+                {
+                    ["tag"] = "api",
+                    ["port"] = ApiPort,
+                    ["listen"] = "127.0.0.1",
+                    ["protocol"] = "dokodemo-door",
+                    ["settings"] = new JObject
+                    {
+                        ["address"] = "127.0.0.1"
+                    }
                 }
             },
-            
+
             // OUTBOUNDS - куда отправляется трафик
             ["outbounds"] = new JArray
             {
@@ -525,12 +612,12 @@ public class XrayService
                     ["protocol"] = "blackhole"
                 }
             },
-            
+
             // ROUTING - правила маршрутизации
             ["routing"] = new JObject
             {
-                ["domainStrategy"] = "IPIfNonMatch",  // Резолвим домены если нет прямого совпадения
-                ["rules"] = CreateRoutingRules(settings)
+                ["domainStrategy"] = managed?.DomainStrategy ?? "IPIfNonMatch",
+                ["rules"] = CreateRoutingRules(settings, managed)
             }
         };
 
@@ -619,14 +706,28 @@ public class XrayService
     /// <summary>
     /// Создаёт правила маршрутизации с учётом списка обхода прокси
     /// </summary>
-    private JArray CreateRoutingRules(AppSettings settings)
+    private JArray CreateRoutingRules(AppSettings settings, ManagedRoutingProfile? managed = null)
     {
         var rules = new JArray();
+
+        // API inbound → outboundTag "api" (обязательное правило первым, иначе gRPC api не работает).
+        rules.Add(new JObject
+        {
+            ["type"] = "field",
+            ["inboundTag"] = new JArray { "api" },
+            ["outboundTag"] = "api"
+        });
 
         // Определяем тег outbound для VPN трафика:
         // если WARP включён, дефолтный маршрут — "warp" (позиция 0), иначе "proxy"
         var proxyTag = (settings.EnableWarp && !string.IsNullOrWhiteSpace(settings.WarpPrivateKey))
             ? "warp" : "proxy";
+
+        if (managed != null)
+        {
+            foreach (var rule in SubscriptionRoutingService.CreateRules(managed, proxyTag)) rules.Add(rule);
+            return rules;
+        }
 
         // === FORCE PROXY: домены, которые ВСЕГДА идут через VPN ===
         // Проверяются ДО bypass-правил — первое совпадение побеждает.
@@ -689,6 +790,11 @@ public class XrayService
                     // regexp:.*\.ru$ - регулярное выражение
                     domains.Add(rule);
                 }
+                else if (IsIpOrCidr(rule))
+                {
+                    // Голый IP-адрес или CIDR-диапазон (8.8.8.8, 192.168.0.0/16, ::1) → в поле "ip"
+                    ips.Add(rule);
+                }
                 else
                 {
                     // Простой домен - добавляем как domain:
@@ -733,9 +839,27 @@ public class XrayService
     }
 
     /// <summary>
+    /// Проверяет, является ли строка голым IP-адресом (IPv4/IPv6) или CIDR-диапазоном.
+    /// Нужно, чтобы такие правила bypass попадали в поле "ip" Xray, а не в "domain"
+    /// (где сравнение идёт по имени хоста и совпадения с IP никогда не будет).
+    /// </summary>
+    private static bool IsIpOrCidr(string value)
+    {
+        var slash = value.IndexOf('/');
+        var host = slash >= 0 ? value.Substring(0, slash) : value;
+        if (!System.Net.IPAddress.TryParse(host, out _))
+            return false;
+        if (slash < 0)
+            return true;
+        // CIDR: префикс — целое число (0..128 покрывает и IPv4, и IPv6; точную верхнюю границу валидирует сам Xray)
+        var prefix = value.Substring(slash + 1);
+        return int.TryParse(prefix, out var bits) && bits >= 0 && bits <= 128;
+    }
+
+    /// <summary>
     /// Создаёт конфигурацию исходящего подключения VLESS
     /// </summary>
-    private JObject CreateOutbound(VlessConfig config, AppSettings settings)
+    internal static JObject CreateOutbound(VlessConfig config, AppSettings settings)
     {
         var outbound = new JObject
         {
@@ -802,6 +926,31 @@ public class XrayService
         // Настройки для разных типов транспорта
         switch (config.Network)
         {
+            case "xhttp":
+                var xhttpSettings = new JObject
+                {
+                    ["path"] = config.XhttpPath,
+                    ["host"] = config.XhttpHost,
+                    ["mode"] = config.XhttpMode
+                };
+                if (!string.IsNullOrWhiteSpace(config.XhttpExtra))
+                {
+                    var extra = JObject.Parse(config.XhttpExtra);
+                    // Xray 26.10.31 applies its rotation defaults only when the entire
+                    // xmux block is empty. A feed containing just maxConnections: 1
+                    // otherwise disables age/request limits. Fill omissions only;
+                    // explicit values (including 0) remain authoritative.
+                    if (extra["xmux"] is JObject xmux && xmux.HasValues)
+                    {
+                        if (xmux.Property("hMaxRequestTimes") == null)
+                            xmux["hMaxRequestTimes"] = "600-900";
+                        if (xmux.Property("hMaxReusableSecs") == null)
+                            xmux["hMaxReusableSecs"] = "1800-3000";
+                    }
+                    xhttpSettings["extra"] = extra;
+                }
+                streamSettings["xhttpSettings"] = xhttpSettings;
+                break;
             case "ws":  // WebSocket
                 streamSettings["wsSettings"] = new JObject
                 {
@@ -843,8 +992,24 @@ public class XrayService
     }
 
     /// <summary>
+    /// Применяет текущую настройку EnableSystemProxy к реестру Windows, если VPN сейчас активен.
+    /// Если VPN выключен — ничего не делает (прокси применится при следующем Connect).
+    /// Используется для «живого» переключения галки без переподключения.
+    /// </summary>
+    public void ApplySystemProxySetting()
+    {
+        if (CurrentState != ConnectionState.Connected)
+            return;
+
+        if (_configService.Settings.EnableSystemProxy)
+            SetSystemProxy(_configService.Settings.HttpPort);
+        else
+            ClearSystemProxy();
+    }
+
+    /// <summary>
     /// Устанавливает системный HTTP прокси Windows
-    /// 
+    ///
     /// БЕЗОПАСНОСТЬ:
     /// - Изменяет только HKEY_CURRENT_USER (не требует прав администратора)
     /// - Это стандартный способ, используемый браузерами и другими приложениями

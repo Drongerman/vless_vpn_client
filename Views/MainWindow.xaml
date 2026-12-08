@@ -5,11 +5,12 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
         xmlns:vm="clr-namespace:VlessVPN.ViewModels"
+        xmlns:v="clr-namespace:VlessVPN.Views"
         mc:Ignorable="d"
         Title="VlessVPN"
         Icon="pack://application:,,,/Assets/VlessVPN-icon.ico"
-        Height="720" Width="1100"
-        MinHeight="600" MinWidth="900"
+        Height="820" Width="1500"
+        MinHeight="700" MinWidth="1300"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BackgroundDarkBrush}"
         TextElement.Foreground="{StaticResource TextPrimaryBrush}"
@@ -21,6 +22,10 @@
     <Window.DataContext>
         <vm:MainViewModel/>
     </Window.DataContext>
+
+    <Window.Resources>
+        <v:OutboundTagToBrushConverter x:Key="OutboundTagToBrush"/>
+    </Window.Resources>
 
     <Grid>
         <!-- Background gradient -->
@@ -55,7 +60,8 @@
         <Grid Margin="24">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="320"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*" MinWidth="420"/>
+                <ColumnDefinition Width="380"/>
             </Grid.ColumnDefinitions>
 
             <!-- Left Panel - Server List -->
@@ -78,6 +84,9 @@
 
                     <!-- Import Section -->
                     <StackPanel Grid.Row="1" Margin="0,0,0,16">
+                        <Button Content="Отдельный браузер" Click="BrowserVpn_Click"
+                                Style="{StaticResource MaterialDesignOutlinedButton}"
+                                Margin="0,0,0,12" Height="38" FontSize="13"/>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -172,6 +181,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
@@ -240,10 +250,25 @@
                     </Grid>
                 </Border>
 
-                <!-- Server Configuration -->
+                <!-- Server Configuration (collapsed by default to give room to monitoring) -->
                 <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12"
+                        Padding="16,4"
                         Visibility="{Binding SelectedServer, Converter={StaticResource NullableToVisibilityConverter}}">
-                    <Grid>
+                    <Expander IsExpanded="False" Background="Transparent"
+                              materialDesign:ExpanderAssist.HorizontalHeaderPadding="0">
+                        <Expander.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <materialDesign:PackIcon Kind="ServerNetwork" Width="16" Height="16"
+                                                         VerticalAlignment="Center"
+                                                         Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <TextBlock Text="Server Configuration" FontSize="14" FontWeight="SemiBold"
+                                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding SelectedServer.Name}" FontSize="12"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Expander.Header>
+                    <Grid Margin="0,12,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="*"/>
@@ -252,38 +277,34 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <TextBlock Grid.ColumnSpan="2" Text="Server Configuration" 
-                                   FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/>
-
-                        <!-- Row 1 -->
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,12">
+                        <!-- Row 0 -->
+                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,12">
                             <TextBlock Text="Name" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
                             <TextBox Text="{Binding SelectedServer.Name, UpdateSourceTrigger=PropertyChanged}"
                                      Style="{StaticResource CompactOutlinedTextBox}" Height="38"/>
                         </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,0,12">
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,0,12">
                             <TextBlock Text="Address" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
                             <TextBox Text="{Binding SelectedServer.Address, UpdateSourceTrigger=PropertyChanged}"
                                      Style="{StaticResource CompactOutlinedTextBox}" Height="38"/>
                         </StackPanel>
 
-                        <!-- Row 2 -->
-                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,12">
+                        <!-- Row 1 -->
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,12">
                             <TextBlock Text="Port" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
                             <TextBox Text="{Binding SelectedServer.Port, UpdateSourceTrigger=PropertyChanged}"
                                      Style="{StaticResource CompactOutlinedTextBox}" Height="38"/>
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,0,12">
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,0,12">
                             <TextBlock Text="UUID" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
                             <TextBox Text="{Binding SelectedServer.UserId, UpdateSourceTrigger=PropertyChanged}"
                                      Style="{StaticResource CompactOutlinedTextBox}" Height="38" FontSize="11"/>
                         </StackPanel>
 
-                        <!-- Row 3 - Advanced Settings -->
-                        <Expander Grid.Row="3" Grid.ColumnSpan="2" Header="Advanced Settings" 
+                        <!-- Row 2 - Advanced Settings -->
+                        <Expander Grid.Row="2" Grid.ColumnSpan="2" Header="Advanced Settings"
                                   materialDesign:ExpanderAssist.HorizontalHeaderPadding="0"
                                   Background="Transparent" Margin="0,4,0,0">
                             <Grid Margin="0,12,0,0">
@@ -306,6 +327,7 @@
                                         <ComboBoxItem Content="tcp"/>
                                         <ComboBoxItem Content="ws"/>
                                         <ComboBoxItem Content="grpc"/>
+                                        <ComboBoxItem Content="xhttp"/>
                                         <ComboBoxItem Content="http"/>
                                     </ComboBox>
                                 </StackPanel>
@@ -377,10 +399,139 @@
                             </Grid>
                         </Expander>
                     </Grid>
+                    </Expander>
                 </Border>
 
-                <!-- Log Output & Settings -->
-                <Grid Grid.Row="2">
+                <!-- Network Monitoring (horizontal, full width) -->
+                <Border Grid.Row="2" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="140"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Header row: title + speeds + totals + unique count + buttons -->
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0" Text="📊 Monitor" FontSize="14" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Margin="0,0,16,0"/>
+
+                            <StackPanel Grid.Column="1" Margin="0,0,20,0">
+                                <TextBlock Text="↓ DOWN" FontSize="9" FontWeight="SemiBold" Foreground="#4FC3F7"/>
+                                <TextBlock Text="{Binding DownlinkSpeedText}" FontSize="16" FontWeight="Bold"
+                                           FontFamily="Cascadia Code, Consolas"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="0,0,20,0">
+                                <TextBlock Text="↑ UP" FontSize="9" FontWeight="SemiBold" Foreground="#81C784"/>
+                                <TextBlock Text="{Binding UplinkSpeedText}" FontSize="16" FontWeight="Bold"
+                                           FontFamily="Cascadia Code, Consolas"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="3" VerticalAlignment="Center">
+                                <TextBlock Text="TOTAL" FontSize="9" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{Binding TotalTransferText}" FontSize="12"
+                                           FontFamily="Cascadia Code, Consolas"
+                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+
+                            <TextBlock Grid.Column="5" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <Run Text="{Binding UniqueDomainsCount}" FontWeight="SemiBold" FontSize="14"/>
+                                <Run Text="unique · last 1h" FontSize="11"
+                                     Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </TextBlock>
+
+                            <Button Grid.Column="6" Command="{Binding CopyDomainsCommand}"
+                                    Style="{StaticResource MaterialDesignIconButton}"
+                                    Width="28" Height="28" Margin="2,0"
+                                    ToolTip="Copy domain list to clipboard">
+                                <materialDesign:PackIcon Kind="ContentCopy" Width="16" Height="16"/>
+                            </Button>
+                            <Button Grid.Column="7" Command="{Binding ClearDomainsCommand}"
+                                    Style="{StaticResource MaterialDesignIconButton}"
+                                    Width="28" Height="28"
+                                    ToolTip="Clear tracked domains">
+                                <materialDesign:PackIcon Kind="DeleteSweep" Width="16" Height="16"/>
+                            </Button>
+                        </Grid>
+
+                        <!-- Chart + domain list side-by-side -->
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MinWidth="280"/>
+                                <ColumnDefinition Width="360"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Background="#14000000" CornerRadius="4"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource MaterialDesignDivider}"
+                                    Margin="0,0,12,0">
+                                <v:SpeedChart Points="{Binding SpeedHistory}"
+                                              DownlinkBrush="#4FC3F7"
+                                              UplinkBrush="#81C784"/>
+                            </Border>
+
+                            <Border Grid.Column="1" BorderThickness="1" CornerRadius="4"
+                                    BorderBrush="{DynamicResource MaterialDesignDivider}">
+                                <ListBox ItemsSource="{Binding RecentDomains}"
+                                         Background="Transparent" BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         VirtualizingPanel.IsVirtualizing="True"
+                                         VirtualizingPanel.VirtualizationMode="Recycling">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource MaterialDesignListBoxItem}">
+                                            <Setter Property="Padding" Value="8,3"/>
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Host}" FontSize="11"
+                                                           FontFamily="Cascadia Code, Consolas"
+                                                           Foreground="{Binding OutboundTag, Converter={StaticResource OutboundTagToBrush}}"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center"/>
+                                                <Border Grid.Column="1" Margin="6,0,0,0"
+                                                        Background="{Binding OutboundTag, Converter={StaticResource OutboundTagToBrush}}"
+                                                        CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DisplayOutbound}" FontSize="9"
+                                                               FontWeight="SemiBold" Foreground="#0D1117"/>
+                                                </Border>
+                                                <TextBlock Grid.Column="2" FontSize="10" Margin="8,0,0,0"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           VerticalAlignment="Center">
+                                                    <Run Text="{Binding RequestCount, Mode=OneWay}"/>
+                                                    <Run Text="×"/>
+                                                </TextBlock>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- Log + Settings -->
+                <Grid Grid.Row="3">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="240"/>
@@ -405,17 +556,20 @@
                             </Grid>
 
                             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled"
                                           x:Name="LogScrollViewer">
-                                <TextBox Text="{Binding LogOutput, Mode=OneWay}" 
-                                         IsReadOnly="True"
-                                         TextWrapping="Wrap"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         FontFamily="Cascadia Code, Consolas, Courier New"
-                                         FontSize="11"
-                                         Foreground="{StaticResource TextSecondaryBrush}"
-                                         VerticalScrollBarVisibility="Disabled"
-                                         AcceptsReturn="True"/>
+                                <ItemsControl ItemsSource="{Binding LogLines}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock v:InlineBinder.Inlines="{Binding Inlines}"
+                                                       FontFamily="Cascadia Code, Consolas, Courier New"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,0,0,1"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </ScrollViewer>
                         </Grid>
                     </Border>
@@ -425,6 +579,11 @@
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel>
                                 <TextBlock Text="⚙️ Settings" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,16"/>
+
+                                <CheckBox Content="Сворачивать и закрывать в трей"
+                                          IsChecked="{Binding MinimizeToTray}"
+                                          ToolTip="Вернуть окно можно из трея. Для завершения выберите «Выход» в меню значка."
+                                          Style="{StaticResource MaterialDesignCheckBox}" Margin="0,0,0,12"/>
 
                                 <TextBlock Text="SOCKS5 Port" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
                                 <TextBox Text="{Binding LocalPort, UpdateSourceTrigger=PropertyChanged}"
@@ -502,54 +661,6 @@
 
                                 <Separator Margin="0,12"/>
 
-                                <!-- Force VPN: домены, которые ВСЕГДА через VPN -->
-                                <CheckBox Content="🔒 Force VPN domains"
-                                          IsChecked="{Binding EnableForceProxy}"
-                                          Style="{StaticResource MaterialDesignCheckBox}"
-                                          ToolTip="Домены из этого списка ВСЕГДА идут через VPN, даже если попадают под bypass (domain:.ru, geoip:ru).&#x0a;Решает проблему: google.ru, YouTube CDN с российскими IP и т.п."
-                                          Margin="0,4,0,8"/>
-
-                                <TextBlock Text="Always VPN (one per line):" FontSize="10"
-                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                           Margin="0,0,0,4"
-                                           Visibility="{Binding EnableForceProxy, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                <TextBox Text="{Binding ForceProxyDomainsText, UpdateSourceTrigger=PropertyChanged}"
-                                         AcceptsReturn="True"
-                                         TextWrapping="Wrap"
-                                         VerticalScrollBarVisibility="Auto"
-                                         FontSize="10"
-                                         FontFamily="Cascadia Code, Consolas"
-                                         Height="120"
-                                         Style="{StaticResource CompactOutlinedTextBox}"
-                                         ToolTip="Google, YouTube, Instagram, Claude и др. — всегда через VPN,&#x0a;даже если domain:.ru или geoip:ru хотят отправить напрямую."
-                                         Visibility="{Binding EnableForceProxy, Converter={StaticResource BoolToVisibilityConverter}}"/>
-
-                                <Separator Margin="0,12"/>
-
-                                <!-- Bypass Settings -->
-                                <CheckBox Content="🔀 Bypass domains"
-                                          IsChecked="{Binding EnableBypass}"
-                                          Style="{StaticResource MaterialDesignCheckBox}"
-                                          ToolTip="Прямое подключение для указанных доменов (минуя VPN)"
-                                          Margin="0,4,0,8"/>
-                                
-                                <TextBlock Text="Bypass list (one per line):" FontSize="10" 
-                                           Foreground="{StaticResource TextSecondaryBrush}" 
-                                           Margin="0,0,0,4"
-                                           Visibility="{Binding EnableBypass, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                <TextBox Text="{Binding BypassDomainsText, UpdateSourceTrigger=PropertyChanged}"
-                                         AcceptsReturn="True"
-                                         TextWrapping="Wrap"
-                                         VerticalScrollBarVisibility="Auto"
-                                         FontSize="10"
-                                         FontFamily="Cascadia Code, Consolas"
-                                         Height="120"
-                                         Style="{StaticResource CompactOutlinedTextBox}"
-                                         ToolTip="domain:site.com — site.com и *.site.com&#x0a;regexp:.*\\.bongacams\\d+\\.com$ — bongacams21.com и т.п.&#x0a;geoip:private — локальные адреса"
-                                         Visibility="{Binding EnableBypass, Converter={StaticResource BoolToVisibilityConverter}}"/>
-
-                                <Separator Margin="0,12"/>
-
                                 <TextBlock Text="Proxy Address" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,4"/>
                                 <TextBlock FontSize="10" FontFamily="Cascadia Code, Consolas">
                                     <Run Text="SOCKS5: 127.0.0.1:"/>
@@ -564,6 +675,149 @@
                     </Border>
                 </Grid>
             </Grid>
+
+            <!-- Right Panel — Routing (Force VPN / Bypass) -->
+            <Border Grid.Column="2" Style="{StaticResource CardBorder}" Margin="12,0,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Header -->
+                    <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                        <TextBlock Text="🌐 Routing" FontSize="16" FontWeight="SemiBold"/>
+                        <CheckBox Content="Использовать правила подписки"
+                                  IsChecked="{Binding UseSubscriptionRouting}" Margin="0,8,0,2"/>
+                        <TextBlock Text="{Binding RoutingStatus}" FontSize="11" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap" Margin="0,2,0,0">
+                            <Run Text="Категории из geosite.dat — "/>
+                            <Run Text="VPN" Foreground="{StaticResource AccentCyanBrush}" FontWeight="SemiBold"/>
+                            <Run Text=" (через туннель) или "/>
+                            <Run Text="Direct" Foreground="{StaticResource AccentGreenBrush}" FontWeight="SemiBold"/>
+                            <Run Text=" (напрямую)."/>
+                        </TextBlock>
+                    </StackPanel>
+
+                    <!-- Search -->
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <TextBox Text="{Binding GeositeSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding IsLocalRouting}"
+                                 materialDesign:HintAssist.Hint="Поиск по категориям (google, telegram, netflix...)"
+                                 Style="{StaticResource CompactOutlinedTextBox}"
+                                 Height="36" FontSize="12"
+                                 materialDesign:TextFieldAssist.HasClearButton="True"/>
+                    </Grid>
+
+                    <!-- Categories list -->
+                    <Border Grid.Row="2" BorderThickness="1" CornerRadius="4"
+                            IsEnabled="{Binding IsLocalRouting}"
+                            BorderBrush="{DynamicResource MaterialDesignDivider}">
+                        <ListBox ItemsSource="{Binding GeositeCategoriesView}"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource MaterialDesignListBoxItem}">
+                                    <Setter Property="Padding" Value="8,4"/>
+                                    <Setter Property="Margin" Value="0"/>
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"/>
+                                            <TextBlock FontSize="10" Foreground="{StaticResource TextSecondaryBrush}">
+                                                <Run Text="{Binding DomainCount, Mode=OneWay}"/>
+                                                <Run Text=" правил"/>
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="1" IsChecked="{Binding IsForce}"
+                                                  Content="VPN"
+                                                  ToolTip="Через VPN"
+                                                  Foreground="{StaticResource AccentCyanBrush}"
+                                                  Margin="4,0,12,0" VerticalAlignment="Center"/>
+                                        <CheckBox Grid.Column="2" IsChecked="{Binding IsBypass}"
+                                                  Content="Direct"
+                                                  ToolTip="Напрямую (минуя VPN)"
+                                                  Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+
+                    <!-- Custom rules expander -->
+                    <Expander Grid.Row="3" Margin="0,8,0,0"
+                              IsEnabled="{Binding IsLocalRouting}"
+                              IsExpanded="True"
+                              Background="Transparent"
+                              ToolTip="Кастомные правила: domain:, full:, regexp:, geoip:, geosite:">
+                        <Expander.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <materialDesign:PackIcon Kind="CodeBraces" Width="16" Height="16"
+                                                         VerticalAlignment="Center"
+                                                         Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <TextBlock Text="Custom rules" FontSize="12" FontWeight="SemiBold"
+                                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Expander.Header>
+                        <StackPanel Margin="0,8,0,0">
+                            <TextBlock Text="FORCE VPN" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AccentCyanBrush}"
+                                       Margin="0,0,0,6"/>
+                            <Border Background="#14000000" CornerRadius="4"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource MaterialDesignDivider}">
+                                <TextBox Text="{Binding ForceProxyDomainsText, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True" TextWrapping="NoWrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         FontSize="11" FontFamily="Cascadia Code, Consolas"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         CaretBrush="{StaticResource AccentCyanBrush}"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Padding="8,6"
+                                         Height="110"/>
+                            </Border>
+
+                            <TextBlock Text="BYPASS" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AccentGreenBrush}"
+                                       Margin="0,14,0,6"/>
+                            <Border Background="#14000000" CornerRadius="4"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource MaterialDesignDivider}">
+                                <TextBox Text="{Binding BypassDomainsText, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True" TextWrapping="NoWrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         FontSize="11" FontFamily="Cascadia Code, Consolas"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         CaretBrush="{StaticResource AccentGreenBrush}"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Padding="8,6"
+                                         Height="110"/>
+                            </Border>
+                        </StackPanel>
+                    </Expander>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </Window>

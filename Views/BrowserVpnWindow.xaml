@@ -1,0 +1,28 @@
+<Window x:Class="VlessVPN.Views.BrowserVpnWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Отдельный браузер" Width="560" SizeToContent="Height" ResizeMode="NoResize"
+        Icon="pack://application:,,,/Assets/VlessVPN-icon.ico" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Background="#0D1117" Foreground="#E6EDF3">
+    <StackPanel Margin="24">
+        <TextBlock Text="Отдельное подключение браузера" FontSize="22" FontWeight="SemiBold"/>
+        <TextBlock Margin="0,12,0,18" TextWrapping="Wrap"
+                   Text="Откройте отдельное окно через другой VPN или напрямую. Основное подключение остальных приложений сохраняется."/>
+        <TextBlock Text="Браузер"/>
+        <ComboBox x:Name="BrowserChoice" Margin="0,6,0,12"/>
+        <TextBlock Text="Подключение"/>
+        <ComboBox x:Name="ModeChoice" SelectionChanged="Mode_Changed" Margin="0,6,0,12"/>
+        <TextBlock x:Name="ModeHint"
+                   TextWrapping="Wrap" FontSize="12" Foreground="#9BA7B4" Margin="0,4,0,4"/>
+        <TextBlock x:Name="ServerLabel" Text="Сервер для браузера"/>
+        <ComboBox x:Name="ServerChoice" DisplayMemberPath="Name" Margin="0,6,0,16"/>
+        <WrapPanel>
+            <Button x:Name="StartButton" Content="Открыть браузер" Click="Start_Click" Margin="0,0,8,8" Padding="12,6"/>
+            <Button x:Name="CheckButton" Content="Проверить IP" Click="Check_Click" Margin="0,0,8,8" Padding="12,6"/>
+            <Button x:Name="StopButton" Content="Остановить" Click="Stop_Click" Margin="0,0,0,8" Padding="12,6"/>
+        </WrapPanel>
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,12,0,12"/>
+        <TextBlock TextWrapping="Wrap" Foreground="#9BA7B4" FontSize="12"
+                   Text="Режим действует только на окно, открытое этой кнопкой. Каждый новый запуск подключения создаёт отдельный профиль без прежних входов и расширений. Закрытие этой панели сохраняет подключение; выход из приложения останавливает его. Это настройка прокси браузера, а не блокировка всех процессов Chrome в Windows."/>
+    </StackPanel>
+</Window>

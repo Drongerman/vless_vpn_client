@@ -63,9 +63,36 @@ public class ConfigurationService
             if (File.Exists(_configPath))
             {
                 var json = File.ReadAllText(_configPath);
-                var loaded = JsonConvert.DeserializeObject<AppSettings>(json) ?? new AppSettings();
+                // ObjectCreationHandling.Replace: иначе Newtonsoft APPEND-ит JSON-массивы
+                // к уже инициализированным в AppSettings() дефолтам → дублирование правил
+                // при каждой загрузке (удвоение дефолтов на каждое открытие).
+                var deserializerSettings = new JsonSerializerSettings
+                {
+                    ObjectCreationHandling = ObjectCreationHandling.Replace
+                };
+                var loaded = JsonConvert.DeserializeObject<AppSettings>(json, deserializerSettings) ?? new AppSettings();
+
+                // Чистка уже испорченных settings.json от прошлых запусков (миграция).
+                var bypassChanged = DedupRuleList(loaded.BypassDomains);
+                var forceChanged = DedupRuleList(loaded.ForceProxyDomains);
+
+                // Миграция: Telegram ошибочно был в BypassDomains (шёл напрямую вместо VPN).
+                // Удаляем только известные дефолтные записи, пользовательские кастомные не трогаем.
+                bypassChanged |= RemoveRulesFromList(loaded.BypassDomains, new[]
+                {
+                    "domain:telegram.org", "domain:t.me", "domain:telegram.me",
+                    "domain:telegra.ph", "domain:tdesktop.com", "domain:telesco.pe"
+                });
+
                 EnsureDefaultBypassRules(loaded);
                 EnsureDefaultForceProxyRules(loaded);
+
+                if (bypassChanged || forceChanged)
+                {
+                    try { File.WriteAllText(_configPath, JsonConvert.SerializeObject(loaded, Formatting.Indented)); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Failed to persist dedup: {ex.Message}"); }
+                }
+
                 return loaded;
             }
         }
@@ -75,6 +102,39 @@ public class ConfigurationService
             System.Diagnostics.Debug.WriteLine($"Failed to load settings: {ex.Message}");
         }
         return new AppSettings();
+    }
+
+    /// <summary>
+    /// Удаляет заданные правила из списка in-place (регистронезависимо, с учётом Trim).
+    /// Возвращает true, если что-то реально удалили.
+    /// </summary>
+    private static bool RemoveRulesFromList(List<string> rules, IEnumerable<string> toRemove)
+    {
+        var blacklist = new HashSet<string>(toRemove, StringComparer.OrdinalIgnoreCase);
+        var removed = rules.RemoveAll(r => blacklist.Contains((r ?? "").Trim()));
+        return removed > 0;
+    }
+
+    /// <summary>
+    /// Убирает дубликаты из списка правил in-place, сохраняя порядок первого вхождения.
+    /// Сравнение — по Trim() + регистронезависимо. Возвращает true, если что-то удалили.
+    /// </summary>
+    private static bool DedupRuleList(List<string> rules)
+    {
+        if (rules.Count < 2) return false;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(rules.Count);
+        foreach (var rule in rules)
+        {
+            var key = rule?.Trim() ?? "";
+            if (key.Length == 0) continue;
+            if (!seen.Add(key)) continue;
+            result.Add(key);
+        }
+        if (result.Count == rules.Count) return false;
+        rules.Clear();
+        rules.AddRange(result);
+        return true;
     }
 
     /// <summary>
@@ -98,8 +158,7 @@ public class ConfigurationService
             "domain:userapi.com", "domain:mymail.ru", "domain:mradx.net",
             "domain:imgsmail.ru", "domain:odkl.ru", "domain:okcdn.ru", "domain:mycdn.me",
             "domain:dzen.ru",
-            // Telegram
-            "domain:telegram.me", "domain:telegra.ph", "domain:tdesktop.com", "domain:telesco.pe",
+            // Telegram — перенесён в ForceProxyDomains (должен идти через VPN).
             // Банки (новые .ru уже ловятся, но для надёжности)
             "domain:sber.ru", "domain:tbank.ru",
             // Маркетплейсы (.com/.net домены)
@@ -166,6 +225,11 @@ public class ConfigurationService
             "domain:discord.com", "domain:discordapp.com",
             // GitHub
             "domain:github.com", "domain:githubusercontent.com",
+            // Telegram — через VPN (ранее ошибочно стоял в bypass)
+            "geosite:telegram",
+            "domain:telegram.org", "domain:t.me", "domain:telegram.me",
+            "domain:telegra.ph", "domain:tdesktop.com", "domain:telesco.pe",
+            "domain:cdn-telegram.org",
         };
 
         var added = false;
@@ -324,6 +388,24 @@ public class ConfigurationService
             // Применяем параметры из URI
             if (queryParams.TryGetValue("type", out var network))
                 config.Network = network;           // tcp, ws, grpc
+            if (string.Equals(config.Network, "xhttp", StringComparison.OrdinalIgnoreCase))
+            {
+                // Vision is not an implicit default for XHTTP share links.
+                config.Flow = string.Empty;
+                config.Alpn = string.Empty;
+                config.Security = "none";
+                if (queryParams.TryGetValue("extra", out var extra) && !string.IsNullOrWhiteSpace(extra))
+                {
+                    var extraObject = Newtonsoft.Json.Linq.JObject.Parse(extra);
+                    config.XhttpExtra = extraObject.ToString(Newtonsoft.Json.Formatting.None);
+                    config.XhttpPath = (string?)extraObject["path"] ?? config.XhttpPath;
+                    config.XhttpHost = (string?)extraObject["host"] ?? config.XhttpHost;
+                    config.XhttpMode = (string?)extraObject["mode"] ?? config.XhttpMode;
+                }
+                if (queryParams.TryGetValue("path", out var xhttpPath)) config.XhttpPath = xhttpPath;
+                if (queryParams.TryGetValue("host", out var xhttpHost)) config.XhttpHost = xhttpHost;
+                if (queryParams.TryGetValue("mode", out var xhttpMode)) config.XhttpMode = xhttpMode;
+            }
             if (queryParams.TryGetValue("security", out var security))
                 config.Security = security;         // tls, reality, none
             if (queryParams.TryGetValue("sni", out var sni))
@@ -392,6 +474,14 @@ public class ConfigurationService
                 queryParams.Add($"host={Uri.EscapeDataString(config.WsHost)}");
         }
 
+        if (string.Equals(config.Network, "xhttp", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParams.Add($"path={Uri.EscapeDataString(config.XhttpPath)}");
+            if (!string.IsNullOrEmpty(config.XhttpHost)) queryParams.Add($"host={Uri.EscapeDataString(config.XhttpHost)}");
+            if (!string.IsNullOrEmpty(config.XhttpMode)) queryParams.Add($"mode={Uri.EscapeDataString(config.XhttpMode)}");
+            if (!string.IsNullOrEmpty(config.XhttpExtra)) queryParams.Add($"extra={Uri.EscapeDataString(config.XhttpExtra)}");
+        }
+
         // Параметры для gRPC
         if (config.Network == "grpc" && !string.IsNullOrEmpty(config.GrpcServiceName))
             queryParams.Add($"serviceName={Uri.EscapeDataString(config.GrpcServiceName)}");
@@ -428,9 +518,10 @@ public class ConfigurationService
     /// </summary>
     /// <param name="subscriptionUrl">URL подписки (например: https://example.com/sub/abc123)</param>
     /// <returns>Список распарсенных конфигураций</returns>
-    public async Task<List<VlessConfig>> FetchSubscription(string subscriptionUrl, string? viaHttpProxy = null)
+    public async Task<SubscriptionFetchResult> FetchSubscription(string subscriptionUrl, string? viaHttpProxy = null)
     {
         var configs = new List<VlessConfig>();
+        string? routingHeader = null;
 
         try
         {
@@ -470,13 +561,16 @@ public class ConfigurationService
 
             response.EnsureSuccessStatusCode();
 
+            routingHeader = response.Headers.TryGetValues("routing", out var routingValues)
+                ? string.Join(",", routingValues) : null;
+
             var responseText = await ReadResponseAsStringWithLimitAsync(
                 response,
                 maxBytes: 2 * 1024 * 1024).ConfigureAwait(false);
             
             if (string.IsNullOrWhiteSpace(responseText))
             {
-                return configs;
+                return new SubscriptionFetchResult(configs, routingHeader);
             }
 
             // Пробуем декодировать base64
@@ -507,11 +601,11 @@ public class ConfigurationService
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Failed to fetch subscription: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"Failed to fetch subscription: {ex.GetType().Name}");
             throw; // Пробрасываем ошибку для отображения пользователю
         }
 
-        return configs;
+        return new SubscriptionFetchResult(configs, routingHeader);
     }
 
     private static async Task<string> ReadResponseAsStringWithLimitAsync(HttpResponseMessage response, int maxBytes)
@@ -539,7 +633,7 @@ public class ConfigurationService
         return Encoding.UTF8.GetString(ms.ToArray());
     }
 
-    private static bool TryCreateSafeSubscriptionUri(string rawUrl, out Uri uri, out string error)
+    internal static bool TryCreateSafeSubscriptionUri(string rawUrl, out Uri uri, out string error)
     {
         uri = null!;
         error = "";
@@ -591,14 +685,16 @@ public class ConfigurationService
         return true;
     }
 
-    private static bool IsUnsafeIp(IPAddress ip)
+    internal static bool IsUnsafeIp(IPAddress ip)
     {
+        if (ip.IsIPv4MappedToIPv6) return IsUnsafeIp(ip.MapToIPv4());
         if (IPAddress.IsLoopback(ip))
             return true;
 
         if (ip.AddressFamily == AddressFamily.InterNetwork)
         {
             var b = ip.GetAddressBytes();
+            if (b[0] == 0 || b[0] >= 224) return true;
             // 10.0.0.0/8
             if (b[0] == 10) return true;
             // 127.0.0.0/8
@@ -615,7 +711,7 @@ public class ConfigurationService
 
         if (ip.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal)
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.Equals(IPAddress.IPv6Any))
                 return true;
             // fc00::/7 (ULA)
             var b = ip.GetAddressBytes();
